@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026 Wrapped</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@700;900&family=Manrope:wght@600;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:#e9e6df;font:600 17px/1.4 Manrope,system-ui,sans-serif;display:grid;place-items:center;overflow:hidden}
+.card{position:relative;width:min(100vw,460px);height:min(100dvh,880px);background:var(--bg);color:var(--ink);display:flex;flex-direction:column;padding:16px 22px 22px;overflow:hidden;transition:background .25s}
+@media(min-width:520px) and (min-height:760px){.card{border-radius:30px;box-shadow:0 30px 80px -34px rgba(40,20,0,.5)}}
+.bars{display:flex;gap:4px;margin-bottom:18px}
+.bars i{flex:1;height:4px;border-radius:2px;background:var(--ink);opacity:.22}
+.bars i.on{opacity:1}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px}
+.chip{background:var(--ink);color:var(--bg);font:900 15px/1 Unbounded,"Arial Black",sans-serif;padding:11px 16px;border-radius:999px}
+.count{font:800 14px Manrope,sans-serif;opacity:.75}
+.mid{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:16px;padding:10px 0}
+.hero{font:900 96px/.96 Unbounded,"Arial Black",Impact,sans-serif;letter-spacing:-.035em;margin:0;overflow-wrap:normal;text-wrap:balance}
+.hero.tight{overflow-wrap:anywhere}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pills span{border:2px solid var(--ink);border-radius:999px;padding:5px 12px;font:800 14px/1.2 Manrope,sans-serif}
+.chart{margin:0}
+.chart svg{display:block;width:100%;height:auto;max-height:calc(236px*var(--z,1));overflow:visible}
+.chart text{font:800 12.5px Manrope,system-ui,sans-serif;fill:currentColor}
+.chart .tag{font:900 11.5px Unbounded,"Arial Black",sans-serif}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;font:800 12.5px/1.2 Manrope,sans-serif}
+.key span{display:inline-flex;align-items:center;gap:6px}
+.key i{width:11px;height:11px;border-radius:3px;background:currentColor;display:inline-block}
+.line{font:800 calc(21px*var(--z,1))/1.32 Manrope,system-ui,sans-serif;margin:0;text-wrap:pretty}
+.sub{margin:0;font-size:calc(16px*var(--z,1));opacity:.85}
+.reply{align-self:flex-start;background:var(--pop);color:var(--popink);font:900 calc(15px*var(--z,1))/1.25 Unbounded,"Arial Black",sans-serif;padding:12px 16px;border-radius:14px;transform:rotate(-2.5deg);max-width:92%}
+.foot{display:flex;gap:10px}
+button{flex:1;min-height:56px;border-radius:999px;border:2.5px solid var(--pop);background:var(--pop);color:var(--popink);font:900 15px/1 Unbounded,"Arial Black",sans-serif;cursor:pointer;padding:0 14px}
+button.alt{background:transparent;color:var(--ink);border-color:var(--ink)}
+button:disabled{opacity:.3;cursor:default}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.say p{font:900 clamp(22px,7vw,30px)/1.12 Unbounded,"Arial Black",sans-serif;letter-spacing:-.02em;margin:0 0 18px;opacity:0;transform:translateY(10px);transition:opacity .25s,transform .25s}
+.say p.on{opacity:1;transform:none}
+.def{border-top:2.5px solid var(--ink);padding:calc(12px*var(--z,1)) 0 2px}
+.def b{display:block;font:900 calc(15px*var(--z,1))/1.2 Unbounded,"Arial Black",sans-serif;margin-bottom:5px}
+.def div{font-weight:800;font-size:calc(19px*var(--z,1));line-height:1.32}
+.panel{background:var(--pop);color:var(--popink);border-radius:24px;padding:18px 18px 16px;display:flex;flex-direction:column;gap:10px}
+.panel h2{font:900 calc(26px*var(--z,1))/1 Unbounded,"Arial Black",sans-serif;letter-spacing:-.03em;margin:0}
+.panel ol{list-style:none;margin:0;padding:0}
+.panel li{display:flex;justify-content:space-between;gap:12px;align-items:baseline;padding:calc(6px*var(--z,1)) 0;border-top:2px solid currentColor}
+.panel li b{font:900 calc(13px*var(--z,1))/1.2 Unbounded,"Arial Black",sans-serif;white-space:nowrap}
+.panel li span{font:800 calc(14px*var(--z,1))/1.25 Manrope,sans-serif;text-align:right;overflow-wrap:anywhere}
+.panel .sent{font:800 calc(15px*var(--z,1))/1.3 Manrope,sans-serif;margin:0;border-top:2px solid currentColor;padding-top:10px}
+.panel .mark{font:800 12px Manrope,sans-serif;opacity:.7;margin:0}
+label.tog{display:flex;align-items:center;gap:8px;font:800 13px Manrope,sans-serif;margin-top:10px}
+.in .hero{animation:land .42s cubic-bezier(.2,1.3,.4,1) both}
+.in .line,.in .pills,.in .sub,.in .chart{animation:rise .35s .28s both}
+@keyframes land{from{opacity:0;transform:scale(1.14)}to{opacity:1;transform:none}}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.in .hero,.in .line,.in .pills,.in .sub,.in .chart{animation:none}.say p{transition:none}}
+</style>
+</head>
+<body>
+<main class="card" id="card">
+  <div class="bars" id="bars"></div>
+  <div class="top" id="top"></div>
+  <div class="mid" id="mid"></div>
+  <div class="foot" id="foot"></div>
+</main>
+<script>
+const C = __CASE_JSON__;
+const $ = id => document.getElementById(id);
+// bg, ink, pop (sticker / panel), ink on pop
+const SKIN = [["#ff4a1c","#2a0b00","#fff3e6","#2a0b00"],["#d7ff3a","#1a2200","#1f4bff","#ffffff"],["#1f4bff","#ffffff","#ffe600","#141a00"],
+              ["#ff3ea5","#2b0016","#ffffff","#2b0016"],["#00c2d1","#00262b","#ffd400","#00262b"],["#ffd400","#2a2000","#ff4a1c","#ffffff"]];
+let redact = false, step = 0;
+const names = (C.names || []).filter(Boolean);
+const txt = s => { s = String(s == null ? "" : s); if (redact) names.forEach(n => { s = s.split(n).join("█".repeat(Math.max(3, n.length))); }); return s; };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = txt(text); return e; };
+const btn = (label, cls, fn) => { const b = el("button", cls, label); b.type = "button"; b.addEventListener("click", fn); return b; };
+
+// Up to nine cards.
+const fixed = (C.charges || []).slice(), own = (C.bespoke || []).slice(0, 3), counts = [];
+while (counts.length < 9 && (fixed.length || own.length)) {
+  if (fixed.length) counts.push(fixed.shift());
+  if (counts.length < 9 && own.length) counts.push(own.shift());
+}
+const who = C.name || "You", year = C.year || "";
+const nice = (C.nice && C.nice.cards) || [];
+// two versions of the same year: the viewer picks on the first screen
+let mode = counts.length && nice.length ? null : (nice.length ? "nice" : "harsh");
+const pageList = () => !mode ? ["choose"] : mode === "harsh" ? ["landing", "loader", ...counts.map((_, i) => "charge" + i), "defence", "verdict", "share"]
+                                                          : ["nlanding", ...nice.map((_, i) => "ncard" + i), "nclose", "nshare"];
+let pages = pageList();
+const pick = m => { mode = m; pages = pageList(); show(0); };
+document.title = who + "’s " + year + " Wrapped";
+
+function fitHero(h, max, min) {
+  const mid = $("mid"), room = () => mid.scrollHeight > mid.clientHeight + 1 || h.scrollWidth > h.clientWidth + 1;
+  let s = max; h.classList.remove("tight"); h.style.fontSize = s + "px";
+  while (s > min && room()) { s -= 3; h.style.fontSize = s + "px"; }
+  if (room()) h.classList.add("tight"); // only break a word when nothing else fits
+}
+function hero(text, quoted, max) {
+  const h = el("h1", "hero", quoted ? "‘" + text + "’" : text);
+  h.dataset.max = max || 96; return h;
+}
+function pills(list) { const p = el("div", "pills"); list.filter(Boolean).forEach(s => p.append(el("span", "", s))); return p; }
+
+
+// ---- charts: one ink, faint for context and solid for the thing being pointed at ----
+const NS = "http://www.w3.org/2000/svg", W = 340, LO = 0.28;
+const sv = (tag, at, text) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e; };
+const tip = (node, t) => { if (t) node.append(sv("title", {}, t)); return node; };
+function tagAt(g, x, y, text, anchor) { // sticker label in the card's pop colour, kept inside the frame
+  const w = text.length * 7.3 + 14; let x0 = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
+  x0 = Math.max(0, Math.min(W - w, x0));
+  g.append(sv("rect", { x: x0, y: y - 16, width: w, height: 22, rx: 7, fill: "var(--pop)" }), sv("text", { x: x0 + w / 2, y: y - 1, "text-anchor": "middle", class: "tag", style: "fill:var(--popink)" }, text));
+}
+function chart(c) {
+  const fig = el("figure", "chart"); if (c.alt) { fig.setAttribute("role", "img"); fig.setAttribute("aria-label", c.alt); }
+  let H = 196; const s = sv("svg", { viewBox: "0 0 " + W + " " + H }); const key = el("div", "key");
+  const legend = list => list.forEach(([label, op]) => { const sp = el("span"); const sw = el("i"); sw.style.opacity = op; sp.append(sw, document.createTextNode(label)); key.append(sp); });
+  if (c.type === "bars" || c.type === "bars2") {
+    const n = c.items.length, slot = W / n, top = 28, base = H - 22, max = Math.max(...c.items.map(d => Math.max(d.v || 0, d.a || 0, d.b || 0)));
+    c.items.forEach((d, i) => {
+      const x = i * slot, ht = v => Math.max(3, (base - top) * v / max);
+      if (c.type === "bars") { const bw = slot - 5, h = ht(d.v); s.append(tip(sv("rect", { x: x + 2.5, y: base - h, width: bw, height: h, rx: Math.min(6, bw / 2), fill: "currentColor", "fill-opacity": d.hi ? 1 : LO }), d.t)); if (d.hi && d.show) tagAt(s, x + slot / 2, base - h - 6, d.show); }
+      else { const bw = (slot - 7) / 2, ha = ht(d.a), hb = ht(d.b);
+        s.append(tip(sv("rect", { x: x + 2.5, y: base - ha, width: bw, height: ha, rx: 3.5, fill: "currentColor", "fill-opacity": LO }), d.ta), tip(sv("rect", { x: x + 4.5 + bw, y: base - hb, width: bw, height: hb, rx: 3.5, fill: "currentColor" }), d.tb));
+        if (d.hi && d.show) tagAt(s, x + slot / 2, base - Math.max(ha, hb) - 6, d.show); }
+      s.append(sv("text", { x: x + slot / 2, y: base + 15, "text-anchor": "middle", "fill-opacity": d.hi ? 1 : .7 }, d.l));
+    });
+    if (c.legend) legend([[c.legend[0], LO], [c.legend[1], 1]]);
+  }
+  if (c.type === "stack") {
+    const n = c.cols.length, slot = W / n, bw = slot - 3, top = 28, base = H - 4, max = Math.max(...c.cols.map(d => d.a + d.b));
+    c.cols.forEach((d, i) => { const x = i * slot + 1.5, k = (base - top) / max, ha = d.a * k, hb = d.b * k;
+      s.append(tip(sv("rect", { x, y: base - ha, width: bw, height: ha, rx: 2.5, fill: "currentColor", "fill-opacity": LO }), d.t), tip(sv("rect", { x, y: base - ha - hb - 1.5, width: bw, height: Math.max(1.5, hb), rx: 2.5, fill: "currentColor" }), d.t));
+      if (d.hi && d.show) tagAt(s, x + bw / 2, base - ha - hb - 8, d.show); });
+    legend([[c.legend[0], LO], [c.legend[1], 1]]);
+  }
+  if (c.type === "dots") {
+    H = c.h || 190; s.setAttribute("viewBox", "0 0 " + W + " " + H); const base = H - 26, px = v => 8 + (W - 16) * (v - c.min) / (c.max - c.min), r = c.r || 4, bins = {}, marks = c.marks || [];
+    s.append(sv("rect", { x: 0, y: base + 5, width: W, height: 2.5, rx: 1.2, fill: "currentColor", "fill-opacity": .45 }));
+    (c.ticks || []).forEach(t => s.append(sv("text", { x: px(t.v), y: base + 21, "text-anchor": "middle", "fill-opacity": .8 }, t.l)));
+    const isMark = v => marks.some(m => Math.abs(m.v - v) < 1e-9);
+    c.vals.slice().sort((a, b) => a - b).forEach(v => { const b = Math.round(px(v) / (2 * r + 1)); bins[b] = (bins[b] || 0) + 1;
+      s.append(sv("circle", { cx: b * (2 * r + 1), cy: base - r - (bins[b] - 1) * (2 * r + 1), r, fill: "currentColor", "fill-opacity": isMark(v) ? 1 : LO })); });
+    marks.forEach(m => { const x = Math.round(px(m.v) / (2 * r + 1)) * (2 * r + 1), y = 18 + (m.row || 0) * 26;
+      s.append(sv("rect", { x: x - 1, y: y + 5, width: 2, height: Math.max(0, base - r - y - 9), fill: "currentColor" })); tagAt(s, x, y + 4, m.l, m.anchor); });
+  }
+  if (c.type === "waffle") {
+    const cols = 29, cell = W / cols, total = c.parts.reduce((a, p) => a + p.n, 0), rows = Math.ceil(total / cols); H = rows * cell; s.setAttribute("viewBox", "0 0 " + W + " " + H);
+    let i = 0; c.parts.forEach(p => { for (let k = 0; k < p.n; k++, i++) s.append(tip(sv("rect", { x: (i % cols) * cell + 1, y: Math.floor(i / cols) * cell + 1, width: cell - 2, height: cell - 2, rx: 2.5, fill: "currentColor", "fill-opacity": p.tone }), p.n + " " + p.l)); });
+    legend(c.parts.map(p => [p.n + " " + p.l, p.tone]));
+  }
+  if (c.type === "hbars") {
+    const rowH = c.rowH || 38, max = Math.max(...c.items.map(d => d.v)); H = c.items.length * rowH; s.setAttribute("viewBox", "0 0 " + W + " " + H);
+    c.items.forEach((d, i) => { const y = i * rowH, w = Math.max(4, (W - 76) * d.v / max);
+      s.append(sv("text", { x: 0, y: y + 12.5, "fill-opacity": d.hi ? 1 : .85 }, d.l), tip(sv("rect", { x: 0, y: y + 17, width: w, height: 15, rx: 5, fill: "currentColor", "fill-opacity": d.hi ? 1 : LO }), d.l + ": " + d.show));
+      if (d.hi) tagAt(s, w + 8, y + 31, d.show, "start"); else s.append(sv("text", { x: w + 8, y: y + 29, class: "tag" }, d.show)); });
+  }
+  fig.append(s); if (key.children.length) fig.append(key); return fig;
+}
+
+function show(i) {
+  step = Math.max(0, Math.min(pages.length - 1, i));
+  const page = pages[step], card = $("card"), top = $("top"), mid = $("mid"), foot = $("foot");
+  const skin = SKIN[step % SKIN.length];
+  ["--bg", "--ink", "--pop", "--popink"].forEach((v, k) => card.style.setProperty(v, skin[k]));
+  $("bars").replaceChildren(...pages.map((_, k) => el("i", k <= step ? "on" : "")));
+  top.replaceChildren(); mid.replaceChildren(); foot.replaceChildren();
+  card.classList.remove("in"); void card.offsetWidth; card.classList.add("in");
+  const next = label => foot.append(btn(label, "", () => show(step + 1)));
+
+  if (page === "choose") {
+    top.append(el("span", "chip", "Wrapped"), el("span", "count", C.through ? "1 Jan to " + C.through : ""));
+    mid.append(hero(who + "’s " + year), el("p", "line", "Your year on Strava, two ways."));
+    foot.append(btn("Be nice", "alt", () => pick("nice")), btn("Be harsh", "", () => pick("harsh")));
+  }
+
+  if (page === "nlanding") {
+    const t = C.totals || {};
+    top.append(el("span", "chip", "Wrapped"), el("span", "count", C.through ? "1 Jan to " + C.through : ""));
+    mid.append(hero(who + "’s " + year), el("p", "line", "What your year of " + (C.sport || "training") + " looks like in the numbers."));
+    mid.append(pills([t.uploads && t.uploads + " uploads", t.run_km && t.run_km + " km", t.hours && t.hours + " hours", t.gym && t.gym + " gym sessions"]));
+    next("Start");
+  }
+
+  if (page.startsWith("ncard")) {
+    const k = +page.slice(5), c = nice[k], x = c.exhibit || {};
+    top.append(el("span", "chip", c.charge), el("span", "count", (k + 1) + " / " + nice.length));
+    if (x.title) mid.append(hero(x.title, !!x.quote));
+    if ((x.stats || []).length) mid.append(pills(x.stats));
+    if (c.chart) mid.append(chart(c.chart));
+    mid.append(el("p", "line", c.line));
+    next("Next");
+  }
+
+  if (page === "nclose") {
+    top.append(el("span", "chip", "Next year"));
+    mid.append(hero("One thing.", false, 110));
+    if (C.nice.close) mid.append(el("p", "line", C.nice.close));
+    next("See your card");
+  }
+
+  if (page === "nshare") {
+    const t = C.totals || {};
+    top.append(el("span", "chip", "Screenshot this"));
+    const p = el("div", "panel"), ol = el("ol");
+    p.append(el("h2", "", who + "’s " + year));
+    nice.forEach(c => { const li = el("li"); li.append(el("b", "", c.charge), el("span", "", c.exhibit && c.exhibit.title ? (c.exhibit.quote ? "‘" + c.exhibit.title + "’" : c.exhibit.title) : "")); ol.append(li); });
+    p.append(ol, el("p", "sent", [t.uploads && t.uploads + " uploads", t.run_km && t.run_km + " km", t.hours && t.hours + " hours"].filter(Boolean).join(" · ")));
+    mid.append(p);
+    foot.append(btn(counts.length ? "Now be harsh" : "Start again", "alt", () => counts.length ? pick("harsh") : show(0)));
+  }
+
+  if (page === "landing") {
+    const t = C.totals || {};
+    top.append(el("span", "chip", "Wrapped"), el("span", "count", C.through ? "1 Jan to " + C.through : ""));
+    mid.append(hero(year + " v. " + who), el("p", "line", C.cover || "This will be rude about your running."));
+    mid.append(pills([t.uploads && t.uploads + " uploads", t.run_km && t.run_km + " km run", t.gym && t.gym + " gym sessions", t.hours && t.hours + " hours"]));
+    next("Start");
+  }
+
+  if (page === "loader") {
+    top.append(el("span", "chip", "Reading your year"));
+    const box = el("div", "say"); mid.append(box);
+    const lines = (C.loader || ["Preparing charges."]).map(l => box.appendChild(el("p", "", l)));
+    const go = btn("Read the charges", "", () => show(step + 1)); go.disabled = true; foot.append(go);
+    lines.forEach((p, k) => setTimeout(() => { p.classList.add("on"); if (k === lines.length - 1) go.disabled = false; }, 350 + 900 * k));
+  }
+
+  if (page.startsWith("charge")) {
+    const k = +page.slice(6), c = counts[k], x = c.exhibit || {}, last = k === counts.length - 1;
+    top.append(el("span", "chip", c.charge), el("span", "count", (k + 1) + " / " + counts.length));
+    if (x.title) mid.append(hero(x.title, !!x.quote));
+    const meta = [x.date].concat(x.stats || []);
+    if (meta.filter(Boolean).length) mid.append(pills(meta));
+    if (c.chart) mid.append(chart(c.chart));
+    mid.append(el("p", "line", c.line));
+    const plead = text => {
+      mid.append(el("div", "reply", text));
+      foot.replaceChildren(btn(last ? "Hear the defence" : "Next charge", "", () => show(step + 1)));
+      fit();
+    };
+    foot.append(btn("Guilty", "", () => plead(c.guilty || "Noted.")),
+                btn("Not guilty", "alt", () => plead(c.notGuilty || "The data says otherwise.")));
+  }
+
+  if (page === "defence") {
+    top.append(el("span", "chip", "In your defence"));
+    (C.defence || []).forEach(d => { const box = el("div", "def"); box.append(el("b", "", d.label), el("div", "", d.line)); mid.append(box); });
+    if (!(C.defence || []).length) mid.append(el("p", "line", "The defence has nothing to add."));
+    next("Hear the verdict");
+  }
+
+  if (page === "verdict") {
+    const v = C.verdict || {};
+    top.append(el("span", "chip", "Verdict"));
+    mid.append(hero("Guilty.", false, 130), el("p", "sub", counts.length === 1 ? "On the one count." : "On all " + counts.length + " counts."));
+    if (v.line) mid.append(el("p", "line", v.line));
+    next("See your card");
+  }
+
+  if (page === "share") {
+    const v = C.verdict || {}, t = C.totals || {};
+    top.append(el("span", "chip", "Screenshot this"));
+    const p = el("div", "panel"), ol = el("ol");
+    p.append(el("h2", "", who + "’s " + year));
+    counts.forEach(c => { const li = el("li"); li.append(el("b", "", c.charge), el("span", "", c.exhibit && c.exhibit.title ? (c.exhibit.quote ? "‘" + c.exhibit.title + "’" : c.exhibit.title) : "")); ol.append(li); });
+    p.append(ol);
+    p.append(el("p", "sent", [t.uploads && t.uploads + " uploads", t.run_km && t.run_km + " km", t.hours && t.hours + " hours", counts.length + " counts, all guilty"].filter(Boolean).join(" · ")));
+    mid.append(p);
+    if (names.length) {
+      const lab = el("label", "tog"), box = document.createElement("input");
+      box.type = "checkbox"; box.checked = redact; box.addEventListener("change", () => { redact = box.checked; show(step); });
+      lab.append(box, document.createTextNode("Hide other people’s names")); mid.append(lab);
+    }
+    foot.append(btn(nice.length ? "Now be nice" : "Start again", "alt", () => nice.length ? pick("nice") : show(0)));
+  }
+  fit();
+}
+function fit() {
+  const mid = $("mid"), card = $("card"); let z = 1;
+  card.style.setProperty("--z", 1);
+  document.querySelectorAll(".hero").forEach(h => fitHero(h, +h.dataset.max, 40));
+  // if the card is still too full, ease the supporting text down rather than let anything spill
+  while (mid.scrollHeight > mid.clientHeight + 1 && z > 0.58) { z -= 0.03; card.style.setProperty("--z", z.toFixed(2)); }
+}
+addEventListener("resize", fit);
+// web fonts arrive after first paint and change every width, so fit again when they land
+if (document.fonts) { document.fonts.ready.then(fit); document.fonts.addEventListener("loadingdone", fit); }
+[250, 900, 2000].forEach(ms => setTimeout(fit, ms));
+show(0);
+</script>
+</body>
+</html>
