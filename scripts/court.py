@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Strava Court. The script does the analysis and the charts. Claude writes one line per finding.
 
+    python court.py hr activities.json                         # lists the activities still missing heart rate and how to fetch it
+    python court.py hr activities.json hr.txt                  # saves heart rate from the fetched streams into activities.json
     python court.py profile activities.json --name George      # lays the whole year out for you to read
     python court.py card --label .. --title .. --stats "a|b" --chart NAME --fact ".."    # add a card you chose (add --nice for the nice version)
     python court.py start                                      # locks the cards and shows the first one to write
@@ -9,6 +11,7 @@
 
 activities.json is a list of activities, or {"activities": [...]}, for this year and (if available) last year.
 Keys accepted for each activity (first match wins):
+    id                                             Strava activity id (needed to add heart rate)
     name | title
     type | sport_type                              e.g. Run, Ride, Walk, WeightTraining, Workout
     start_local | start | start_date_local         ISO local time, e.g. 2026-05-25T07:02:11
@@ -86,8 +89,73 @@ def q(title):
     return "‘" + title + "’"
 
 
+# ---------- heart rate ----------
+# Strava's activity list leaves average heart rate out. Per activity it is in the heart_rate stream:
+# get_activity_streams(activity_id, streams=["heart_rate"], resolution=40) returns about 40 evenly spaced samples.
+# The mean of those, leaving out the first sample (the strap is still settling), comes within about 1 bpm of Strava's own average.
+def _acts(raw):
+    return raw["activities"] if isinstance(raw, dict) else raw
+
+
+def hr_targets(raw, year=None):
+    """Activities in the main sport this year, long enough to matter, that still need heart rate."""
+    acts = _acts(raw)
+    rows = [(a, norm(a)) for a in acts]
+    rows = [(a, n) for a, n in rows if n]
+    if not rows:
+        return [], 0, 0
+    year = year or max(n["t"].year for _, n in rows)
+    run_t = sum(n["moving"] for _, n in rows if n["t"].year == year and n["type"] in RUN)
+    ride_t = sum(n["moving"] for _, n in rows if n["t"].year == year and n["type"] in RIDE)
+    main_, thr = (RIDE, 8.0) if ride_t > run_t else (RUN, 2.5)
+    want = [(a, n) for a, n in rows if n["type"] in main_ and n["km"] >= thr and n["t"].year == year]
+    todo = [(a, n) for a, n in want if n["hr"] is None and not a.get("hr_checked")]
+    done = len(want) - len(todo)
+    return todo, done, len(want)
+
+
+def cmd_hr(args):
+    path = pathlib.Path(args.file); raw = json.loads(path.read_text()); acts = _acts(raw)
+    if args.samples:
+        by_id = {str(a.get("id")): a for a in acts if a.get("id") is not None}
+        if not by_id:
+            sys.exit("activities.json has no 'id' on its activities. Save Strava's activity id with every activity, then run this again.")
+        got = none = 0; missing = []
+        for line in pathlib.Path(args.samples).read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 1); aid = parts[0]; rest = parts[1].strip() if len(parts) > 1 else ""
+            a = by_id.get(aid)
+            if not a:
+                missing.append(aid); continue
+            a["hr_checked"] = True
+            vals = [float(v) for v in re.findall(r"\d+(?:\.\d+)?", rest)]
+            if len(vals) >= 2:
+                vals = vals[1:]
+            vals = [v for v in vals if 40 <= v <= 230]
+            if vals:
+                a["avg_heartrate"] = round(sum(vals) / len(vals), 1); got += 1
+            else:
+                none += 1
+        path.write_text(json.dumps(raw, ensure_ascii=False))
+        print(f"Saved heart rate on {got} activities. {none} had no heart rate stream (no strap or watch HR), marked as checked.")
+        if missing:
+            print("These ids are not in activities.json: " + ", ".join(missing[:20]))
+    todo, done, total = hr_targets(raw, args.year)
+    print(f"Heart rate covered on {done} of {total} activities that need it.")
+    if todo:
+        print(f"Still to fetch: {len(todo)}. For each id below call get_activity_streams with streams [\"heart_rate\"] and resolution 40,")
+        print("append one line per activity to hr.txt as  <id> <the samples, comma separated>  (an empty stream: just the id),")
+        print("then run:  python court.py hr activities.json hr.txt")
+        for a, n in todo:
+            print(f"  {a.get('id', '(no id)')}  {n['t'].date()}  {km_s(n['km'])} km  {n['title']}")
+    else:
+        print("Nothing left to fetch. Run 'profile'.")
+
+
 # ---------- analysis ----------
-def analyse(raw, name=None, year=None):
+def analyse(raw, name=None, year=None, sex=None):
     acts = [x for x in (norm(a) for a in (raw["activities"] if isinstance(raw, dict) else raw)) if x]
     if not acts:
         sys.exit("No activities with a start time were found in the file.")
@@ -570,6 +638,172 @@ def analyse(raw, name=None, year=None):
     if len(M) > 1: loader.append(f"{len(M)} of them say they’re {nouns}.")
     if len(short) >= 5: loader.append(f"{len(short)} of those are under {km_s(thr)} km.")
     loader.append("Right.")
+    # ---- the chapters every Wrapped has, in the order a Wrapped tells them: totals, when, biggest, fastest, kudos, titles, the rest ----
+    SP = []
+    lead = {f["id"]: f for f in F}
+    lp2 = [a for a in LM if a["km"] >= thr]
+    hours_all = round(sum(a["moving"] for a in Y) / 3600); verb = "rode" if ride else "ran"
+
+    def chap(cid, label, title, stats, chart, fact, nice=None, quote=False, titles=None):
+        if chart in L or chart in dots:
+            SP.append({"id": cid, "label": label, "title": title, "stats": [s for s in stats if s][:4], "chart_name": chart, "fact": fact, "nice_fact": fact + (" " + nice if nice else ""),
+                       "quote": quote, "titles": titles or []})
+
+    if len(proper) >= 3:
+        chap("year", "Your year", f"{round(km)} km", [pl(len(proper), noun), f"{hours_all} hours", f"{len(active)} days active"], "km_by_week",
+             f"{name} {verb} {round(km)} km this year across {len(proper)} {nouns}, which is {km / weeks:.0f} km a week. They uploaded on {len(active)} of {days} days: {len(Y)} uploads and {hours_all} hours in total.",
+             f"Over the same period last year: {round(sum(a['km'] for a in LM))} km across {len(lp2)} {nouns}." if LM else None)
+        full_m = [m for m in months if not (m == last.month and last.day < 20)] or months
+        bm = max(full_m, key=lambda m: kmm[m - 1]); qm = min(full_m, key=lambda m: kmm[m - 1])
+        if len(full_m) >= 3:
+            chap("month", "Your biggest month", MONTHS[bm - 1], [f"{round(kmm[bm - 1])} km", f"quietest: {MONTHS[qm - 1]}, {round(kmm[qm - 1])} km"], "km_by_month",
+                 f"{name}'s biggest month was {MONTHS[bm - 1]} with {round(kmm[bm - 1])} km. The quietest was {MONTHS[qm - 1]} with {round(kmm[qm - 1])} km. Month by month: "
+                 + ", ".join(f"{MON[m - 1]} {round(kmm[m - 1])}" for m in full_m) + ".")
+        wdv = [sum(1 for a in proper if a["t"].weekday() == d) for d in range(7)]; td = max(range(7), key=lambda d: wdv[d]); ld = min(range(7), key=lambda d: wdv[d])
+        hh = collections.Counter(a["t"].hour for a in proper).most_common(1)[0][0]
+        chap("day", "Your day", DAYS[td], [f"{wdv[td]} of {len(proper)} {nouns}", f"{DAYS[ld]}: {wdv[ld]}", f"usually around {hh}:00"], f"{nouns}_by_weekday",
+             f"{name}'s {nouns} by day of the week: " + ", ".join(f"{DAYS[d]} {wdv[d]}" for d in range(7)) + f". The most common start time is around {hh}:00."
+             + (" " + lead["standing"]["fact"] if "standing" in lead else ""))
+        by_len = sorted(proper, key=lambda a: -a["km"]); lg_a = by_len[0]
+        chap("longest", f"Your longest {noun}", f"{km_s(lg_a['km'])} km", [day(lg_a["t"]), (f"next longest: {km_s(by_len[1]['km'])} km" if len(by_len) > 1 else None), f"{sum(1 for a in proper if a['km'] >= (50 if ride else 10))} {nouns} of {(50 if ride else 10)} km or more"],
+             f"longest_{noun}_by_month",
+             f"{name}'s longest {noun} of the year was {km_s(lg_a['km'])} km on {day(lg_a['t'])}, titled {q(lg_a['title'])}." + (f" The next longest was {km_s(by_len[1]['km'])} km." if len(by_len) > 1 else "")
+             + f" The average {noun} was {st.mean(a['km'] for a in proper):.1f} km.",
+             f"Last year's longest over the same period was {km_s(max(a['km'] for a in lp2))} km." if lp2 else None, titles=[lg_a["title"]])
+    if len(steady) >= 8:
+        med = st.median(speed(a) for a in steady)
+        if bests:
+            lab = "10K" if "10K" in bests else list(bests)[0]; bn, tn, bt, tt = bests[lab]
+            chap("fastest", "Your fastest", clock(tn), [f"{lab} pace, {day(bn['t'])}", f"typical pace: {fmt_speed(med)}"], "pace_dots",
+                 f"The fastest pace {name} held for a {lab} or further was worth {clock(tn)} for the distance, on {day(bn['t'])}, in an upload of {km_s(bn['km'])} km titled {q(bn['title'])}. Their typical steady pace is {fmt_speed(med)}."
+                 + (" " + lead["short"]["fact"] if "short" in lead else "") + (" " + lead["pace"]["fact"] if "pace" in lead else ""),
+                 f"Last year the same measure was worth {clock(tt)}." if bt else None, titles=[bn["title"]])
+        else:
+            chap("fastest", "Your speed", fmt_speed(med), ["typical steady " + noun], "pace_dots", f"{name}'s typical steady {noun} is at {fmt_speed(med)}." + (" " + lead["pace"]["fact"] if "pace" in lead else ""))
+    if kud and len(Y) >= 10:
+        topk = max(Y, key=lambda a: a["kudos"])
+        chap("kudos", "Your kudos", f"{kud} kudos", [f"{kud / len(Y):.1f} per upload", f"{zero} uploads got none", f"most on one upload: {topk['kudos']}"], "kudos_by_kind" if "kudos_by_kind" in L else "kudos_by_weekday",
+             f"{name} got {kud} kudos this year, {kud / len(Y):.1f} per upload. {zero} of {len(Y)} uploads got none at all. The most on a single upload was {topk['kudos']}, for {q(topk['title'])} on {day(topk['t'])}."
+             + (" " + lead["kudos"]["fact"] if "kudos" in lead else ""),
+             f"Last year over the same period: {sum(a['kudos'] for a in LY)} kudos on {len(LY)} uploads." if LY else None)
+    tc = collections.Counter(a["title"] for a in Y if a["title"]).most_common(3)
+    if tc and len(Y) >= 15:
+        written = list(dict.fromkeys(a["title"] for a in Y if a not in dflt and a["title"]))
+        chap("titles", "Your top title", tc[0][0], [f"used {tc[0][1]} times", f"{len(dflt)} of {len(Y)} left on Strava's default", pl(len(written), "title") + " of your own"], "titled_vs_default" if "titled_vs_default" in L else "uploads_by_kind",
+             f"The title {name} used most was {q(tc[0][0])}, {tc[0][1]} times. " + (f"Then {', '.join(q(x) + ' ' + str(n) + ' times' for x, n in tc[1:])}. " if len(tc) > 1 else "")
+             + f"{len(dflt)} of {len(Y)} uploads were left on the title Strava gave them." + (f" Titles they wrote themselves include: {', '.join(q(x) for x in written[:8])}." if written else ""),
+             quote=True, titles=[tc[0][0]] + written[:8])
+    if len(gym) >= 5:
+        gh = sum(a["moving"] for a in gym) / 3600; gt = list(dict.fromkeys(a["title"] for a in gym if a["title"] and not DEFAULT.match(a["title"])))[:6]
+        chap("gym", "Your other sport", f"{len(gym)} gym sessions", [f"{round(gh)} hours", f"{round(gh / max(1, sum(a['moving'] for a in Y) / 3600) * 100)}% of your training time"], "hours_by_month",
+             f"{name} did {len(gym)} gym sessions this year, {round(gh)} hours, which is {round(gh / max(1, sum(a['moving'] for a in Y) / 3600) * 100)}% of all their training time, alongside {km / weeks:.0f} km a week of {doing}."
+             + (f" Gym titles include: {', '.join(q(x) for x in gt)}." if gt else ""),
+             f"Last year over the same period: {sum(1 for a in LY if a['type'] in GYM)} gym sessions." if LY else None, titles=gt)
+    if len(Y) >= 15 and (short or len(Y) > len(proper) * 1.3):
+        sm = min(M, key=lambda a: a["km"]) if M else None; multi2 = sum(1 for v in collections.Counter(a["t"].date() for a in M).values() if v >= 2)
+        chap("uploads", "Your uploads", f"{len(Y)} uploads", [f"{len(short)} under {km_s(thr)} km", (f"shortest: {dist(sm)}" if sm else None), f"{multi2} days with two or more"], "uploads_by_kind",
+             f"{name} made {len(Y)} uploads this year. {len(short)} of them are {nouns} under {km_s(thr)} km, such as warm-ups and cool-downs." + (f" The shortest thing uploaded as a {noun} was {dist(sm)} long, on {day(sm['t'])}, and it got {sm['kudos']} kudos." if sm else "")
+             + f" On {multi2} days they uploaded two or more {nouns}.")
+
+    # ---- their Strava type: a name put together from the words runners and riders really use, one part for each habit the data shows ----
+    adj = []
+    if "fraud" in lead or "easy_hr" in lead: adj.append("easy-day-lying")
+    if len(short) >= max(8, 0.12 * len(Y)): adj.append("warm-up-logging")
+    if "pace" in lead: adj.append("one-paced")
+    if "short" in lead: adj.append("short-measuring")
+    if len(dflt) >= 0.75 * len(Y) and len(Y) >= 30: adj.append("never-titled")
+    if "gap" in lead: adj.append("part-time")
+    if zero >= 0.4 * len(Y) and len(Y) >= 30: adj.append("kudos-starved")
+    wk = km / weeks
+    if len(gym) >= 20 and sum(a["moving"] for a in gym) >= 0.35 * max(1, sum(a["moving"] for a in Y)): noun_t = "hybrid rockstar"
+    elif "kudos" in lead and slot and len(paused) >= 6 and slot_name: noun_t = f"{DAYS[slot[0]['t'].weekday()]} merchant"
+    elif ride: noun_t = "cafe rider" if wk < 100 else "mileage bore"
+    else: noun_t = "hobby jogger" if wk < 40 else ("club runner" if wk < 80 else "mileage bore")
+    type_name = "The " + (", ".join(adj[:2]) + " " if adj else "") + noun_t
+
+    # ---- the harsh lines. Claude does not write these. Each one was written and approved by a real reader, and is used only when this
+    # ---- person's data passes the test that makes every word of it true. Where nothing passes, the card shows the numbers and no line.
+    R = {}
+    who = {"M": ("man", "blokes"), "F": ("woman", "women")}.get((sex or "").upper()[:1], ("person", "people"))
+    words = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten", 20: "twenty", 50: "fifty"}
+    sport_people = "cyclists" if ride else "runners"
+    R["cover"] = (f"People who post their Strava Wrapped are the reason everyone hates {sport_people}. Nobody you know cares about your {doing}, "
+                  f"and you’re insufferable for thinking they want a slideshow of it.")
+    pw = km / weeks
+    # bang average and posting to nobody: modest volume, lots of warm-ups posted, a quarter or more of uploads ignored
+    if not ride and 8 <= pw <= 40 and len(short) >= 10 and kud and zero >= 0.25 * len(Y):
+        R["year"] = ("Bang average", f"You’re a bang average runner doing {round(pw)} km a week, and you post every warm-up as if someone’s waiting for it. "
+                     f"Literally no one cares. {zero} of your uploads this year got nothing at all.")
+    if ride and 40 <= pw <= 150 and kud and zero >= 0.25 * len(Y):
+        R["year"] = ("Bang average", f"You’re a bang average rider doing {round(pw)} km a week, and you post every ride as if someone’s waiting for it. "
+                     f"Literally no one cares. {zero} of your uploads this year got nothing at all.")
+    # standing about at the one session people like: needs the stopped time, and that session's kudos at least double everything else
+    if "standing" in lead and slot and kud and avgk(slot) >= 2 * avgk([a for a in Y if a not in slot]):
+        stood = sum(a["stood"] for a in slot); dname = DAYS[slot[0]["t"].weekday()]
+        # it is a track session if they call it track, or if their titles are track reps (300m, 10x 400m, 2x150)
+        stt = [a["title"] for a in slot if a["title"]]
+        reps = re.compile(r"\btrack\b|\b\d+ ?x ?\(?\s*[1-9]\d{2}\b|\b[1-9]\d{2} ?m\b", re.I)
+        track = any(re.search(r"\btrack\b", x, re.I) for x in stt) or sum(1 for x in stt if reps.search(x)) >= 3
+        place = "track" if track else f"your {dname} session"
+        R["day"] = ("Laziest at track" if track else "Laziest at the session", f"You’re the laziest {who[0]} at {place}. It’s the only place anyone likes you, so you stand there as long as you can, "
+                    f"and this year that added up to {hours_words(stood)} of standing still.")
+        if avgk(slot) >= 3 * avgk([a for a in Y if a not in slot]):
+            R["kudos"] = ("Pity kudos", f"The kudos you get on a {dname} is pity kudos from the people stood next to you at {'track' if track else 'that session'}. "
+                          f"The rest of the week you’re posting to nobody, and no one would notice if you stopped.")
+    # a hard run given a soft title: their longest, a PB, or among their fastest
+    if fraud:
+        a = fraud; b = band(a)
+        tl = a["title"].strip().lower()
+        what = tl if len(tl.split()) <= 3 and SOFT.search(tl) else "an easy run"
+        if b and not ride:
+            same = [x for x in acts if x["type"] in MAIN and b[2] <= x["km"] <= b[3]]
+            pb = len(same) >= 2 and a["elapsed"] == min(x["elapsed"] for x in same)
+            thing = f"a {b[0]}{' PB' if pb else ''}"
+            slow = {"5K": 19 * 60, "10K": 40 * 60, "half marathon": 88 * 60, "marathon": 190 * 60}.get(b[0])
+            tm = clock(a["elapsed"]); tm_say = tm[:-3] if tm.count(":") == 2 else tm
+            tail = f", and a {tm_say} isn’t quick enough to be that smug about" if slow and a["elapsed"] > slow else ""
+        else:
+            thing = f"a {km_s(a['km'])} km {noun}"; tail = ""
+        hr_bit = f" at {round(a['hr'])} bpm" if a["hr"] else ""
+        art = "an" if what[:1] in "aeiou" else "a"
+        what_s = what if what.startswith(("a ", "an ")) else f"{art} {what}"
+        R["fraud"] = ("Sandbagger", f"You’re a humblebragging liar, because {thing}{hr_bit} is not {what_s}{tail}.")
+    # one speed: the middle half of their steady runs within 45 seconds per km, and both soft and hard titles exist
+    if "pace" in lead and not ride:
+        q1, med, q3 = st.quantiles([speed(a) for a in steady], n=4)
+        HARD = re.compile(r"\b(interval|intervals|tempo|threshold|hard|race|reps|fartlek|progressive|\d+ ?x ?\d+|\d+m)\b", re.I)
+        has_soft = any(SOFT.search(a["title"]) for a in steady); has_hard = any(HARD.search(a["title"]) for a in proper)
+        mins = med / 60
+        pace_w = f"{words.get(round(mins), round(mins))}-minute" if abs(mins - round(mins)) <= 0.25 else clock(med)
+        if med >= 270:
+            if has_soft and has_hard:
+                R["pace"] = ("One-paced", f"You call some runs easy and some runs hard, but they’re all the same {pace_w} k’s, because you’ve only got one speed and it’s a slow one.")
+            else:
+                R["pace"] = ("One-paced", f"Every run you do is the same {pace_w} k’s, because you’ve only got one speed and it’s a slow one.")
+    # the gym taking over
+    gsh = sum(a["moving"] for a in gym) / max(1, sum(a["moving"] for a in gym) + sum(a["moving"] for a in M))
+    if len(gym) >= 30 and gsh >= 0.35:
+        R["gym"] = ("Hybrid rockstar", f"You’ve turned into a hybrid rockstar, which is what {who[1]} call themselves when they’re not good enough at {doing} or lifting to pick one.")
+    # the tiny upload that nobody liked
+    if M:
+        tn = min(M, key=lambda a: a["km"])
+        if tn["km"] < 0.1 and tn["kudos"] == 0 and len(Y) >= 20:
+            m = round(tn["km"] * 1000)
+            msay = words.get(m, str(m)) if m > 0 else "zero"
+            R["uploads"] = ("Kudos merchant" if len(Y) / weeks >= 3 and len(short) >= 10 else "Attention seeking", f"You’re so desperate for attention that you once uploaded a {msay} metre {noun}, and it still didn’t get any kudos.")
+    # the race that came up short
+    if "short" in lead and not ride:
+        cs = [(rank(a), lab, full, a) for lab, full in (("5K", 5.0), ("10K", 10.0), ("half marathon", 21.0975), ("marathon", 42.195))
+              for a in steady if full * 0.98 <= a["km"] < full - 0.005 and rank(a) <= 0.15]
+        if cs:
+            _, lab, full, a = min(cs, key=lambda c: c[0])
+            pace_a = a["moving"] / a["km"]
+            beaten = any(x["type"] in MAIN and x["km"] >= full and x["moving"] / x["km"] < pace_a for x in acts)
+            said = {"5K": "5K", "10K": "10K", "half marathon": "a half marathon", "marathon": "a marathon"}[lab]
+            R["short"] = ("Short measure", (f"Your {lab} PB doesn’t count, because you didn’t run {said}." if not beaten else
+                                            f"Your best {lab} of the year doesn’t count, because you didn’t run {said}."))
+    roasts = {k: v for k, v in R.items() if k != "cover"}
+
     # cover angles: plain facts about this person that a cover line could be built on. Three are drawn at random at 'start'.
     A = []; ang = lambda cond, s: A.append(s) if cond else None
     n_up = len(Y); per_up = kud / n_up if n_up else 0
@@ -605,7 +839,7 @@ def analyse(raw, name=None, year=None):
             "loader": loader, "defence": defence[:3], "book": book, "numbers": numbers, "custom": [],
             "charts": {k: v["spec"] for k, v in L.items() if v["spec"]}, "dots": dots, "leads": {f["id"]: f for f in F},
             "daily": {str(d): round(sum(a["km"] for a in M if a["t"].date() == d), 2) for d in sorted({a["t"].date() for a in M})},
-            "all_titles": sorted({a["title"] for a in Y if a["title"]}), "angles": A, "sections": [s.split(" (")[0] for s in sections], "cards": [], "steps": [], "lines": {}, "drafts": {}}
+            "all_titles": sorted({a["title"] for a in Y if a["title"]}), "angles": A, "spine": SP, "type_name": type_name, "roasts": roasts, "cover_line": R["cover"], "sections": [s.split(" (")[0] for s in sections], "cards": [], "steps": [], "lines": {}, "drafts": {}}
 
 
 # ---------- the checks ----------
@@ -636,8 +870,16 @@ def lint(line, step, state):
         return ["The line is empty."], N
     words = text.split()
     if len(words) < 8: P.append("Too short to carry an insult. Say the harsh thing in one or two full sentences.")
-    if len(words) > 48: P.append(f"{len(words)} words. Cut it to under 48. The card already shows the numbers, so the line does not need to describe them.")
-    if len(sents) > 3: P.append("More than three sentences. One or two is the norm.")
+    if len(words) > 38: P.append(f"{len(words)} words. Nobody says that much in one go. Cut it down and stop where the insult lands.")
+    if len(sents) > 3: P.append("More than three sentences. One is the norm, two at most.")
+    nm = (state.get("name") or "").strip()
+    if nm and re.search(r"\b" + re.escape(nm) + r"\b", text.replace(quoted, "")): P.append("Leave their name out. You are saying it to their face.")
+    harsh_steps = [s for s in state.get("steps", []) if s["kind"] in ("cover", "finding", "verdict")]
+    you = lambda s: bool(re.match(r"you\b|you['’]", s.strip().lower()))
+    if you(text) and len(harsh_steps) >= 5:
+        started = sum(1 for s in harsh_steps if s["id"] != step["id"] and you(state.get("lines", {}).get(s["id"]) or ""))
+        if started + 1 > -(-len(harsh_steps) * 6 // 10):
+            P.append("Too many of your lines start with 'You'. Start this one with the thing itself: their title, 'Nobody', 'Your ...', 'That ...'.")
     if not re.search(r"\byou('re|r|’re|’ve|'ve|’d|'d)?\b", text, re.I): P.append("It does not address the person. Say it to them: 'You're a ...', 'Your ...'.")
     if "—" in text or "–" in text or ";" in text: P.append("No dashes or semicolons. Write it the way someone would say it.")
     if "!" in text: P.append("No exclamation marks.")
@@ -659,6 +901,9 @@ def lint(line, step, state):
     if m: P.append(f"Explaining tail: '{m.group(0)}'. Stop where the insult lands. If the second half explains the first half, cut it.")
     if CONTRAST.search(text) and not re.search(r"\bis not a\b[^.]*,\s*and\b", text): P.append("'Not X, it's Y' construction. Say what it is in one go.")
     if re.search(r"\blast year\b|\bthe year before\b", text, re.I): P.append("The harsh version is about this year only. Leave last year out.")
+    if re.search(r"\bmate\b", text.replace(quoted, ""), re.I): P.append("Leave 'mate' out. Say the thing itself.")
+    if re.search(r",\s*you (absolute |total |complete |utter )?[\w-]+( [\w-]+)?[.!]?$", text.strip(), re.I): P.append("Do not tack the name-calling on the end ('..., you fraud.'). Open with what they are, then give the reason.")
+    if "?" in text.replace(quoted, ""): P.append("No questions. Say it as a statement.")
     if CONTRAST2.search(text): P.append("'That's an X, not a Y' is a slogan. Say the plain harsh thing about the person.")
     if IMAGE.search(text): P.append("'Your Strava is a ...' is an invented image. Call the person something, or say the blunt fact.")
     m = OUTSIDE.search(text.replace(quoted, ""))
@@ -677,7 +922,7 @@ def lint(line, step, state):
     for n in nums:
         if not number_ok(n, allowed):
             P.append(f"The number {n} is not in this card. Only use numbers the card gives you. Nothing made up."); break
-    if len(nums) > 4: P.append("Too many numbers. One fact at most, two at a push. The card carries the rest.")
+    if len(nums) > 2: P.append("Too many numbers. They can already see them on the card. Use one at most.")
     for sid, other in state.get("lines", {}).items():
         if sid != step["id"] and other:
             a, b = other.lower().split()[:3], text.lower().split()[:3]
@@ -695,9 +940,11 @@ def lint(line, step, state):
 # ---------- commands ----------
 PRAISE = re.compile(r"\b(amazing|incredible|awesome|crush(ed|ing)?|smash(ed|ing)?|proud|inspiring|inspirational|beast|legend(ary)?|keep it up|well done|great job|"
                     r"good job|unstoppable|impressive|fantastic|brilliant|superb|epic|kudos to you|hats off|you should be|what a year|here'?s to)\b", re.I)
-Q_HARSH = "What is the harshest thing you could write about that?"
+NICE_HINT = {"kudos": "Say it as people liking their running more, or the people they train with backing them. Do not just report a kudos count.",
+             "titles": "Find what is good in the titles they did write. Do not tell them to title more of their runs."}
 Q_NICE = ("What is the most useful, encouraging and true thing you could tell them about that? Say what the numbers show and what it means for their training. "
-          "Be specific and warm. No cheerleading and no praise words.")
+          "Be specific and warm. No cheerleading and no praise words. Every card must leave them feeling good about something true. "
+          "Do not give advice or tell them what to do better: that belongs only on the last card.")
 
 
 def lint_nice(line, step, state):
@@ -745,47 +992,161 @@ def save(state):
     STATE.write_text(json.dumps(state, ensure_ascii=False, indent=1))
 
 
+# ---------- the review every harsh line goes through ----------
+# Lines a real person kept and binned when he read a roast of his own Strava. They are the standard a new line is held to.
+READER_KEEP = [
+    "You’re a bang average runner doing 16 km a week, and you post every warm-up as if someone’s waiting for it. Literally no one cares. 105 of your uploads this year got nothing at all.",
+    "You’re the laziest man at track. It’s the only place anyone likes you, so you stand there as long as you can, and this year that added up to 6 hours 11 minutes of standing still.",
+    "You’re a humblebragging liar, because a half marathon PB at 157 bpm is not a recovery run, and a 1:49 isn’t quick enough to be that smug about.",
+    "You call some runs easy and some runs hard, but they’re all the same five-minute k’s, because you’ve only got one speed and it’s a slow one.",
+    "You’ve turned into a hybrid rockstar, which is what blokes call themselves when they’re not good enough at running or lifting to pick one.",
+    "Your 10K PB doesn’t count, because you didn’t run 10K.",
+    "You’re so desperate for attention that you once uploaded a ten metre run, and it still didn’t get any.",
+    "The kudos you get on a Monday is pity kudos from the people stood next to you at track. The rest of the week you’re posting to nobody, and no one would notice if you stopped.",
+    "People who post their Strava Wrapped are the reason everyone hates runners. Nobody you know cares about your running, and you’re insufferable for thinking they want a slideshow of it."
+]
+READER_BIN = [
+    "Your most popular upload got 15 kudos. A lost cat poster does better.",
+    "Even your own watch would not sign it.",
+    "You’re the bloke who’s always between reps. You go to track every Monday and stand near people who are running. You’ve stood still for 6 hours 11 minutes this year.",
+    "Hybrid rockstar. 76 gym sessions, a class called Hiibryd, and something you logged as ’Sled practice’. It’s a sled. You push it.",
+    "The gym gets half a kudos a session and you’ve posted it 76 times anyway.",
+    "8 kudos. Your shake-out before the rugby got 9.",
+    "By the 22nd you were pushing a sled at 6:07 in the morning.",
+    "Your mates like you on a Monday and ignore you the rest of the week, so really they’re just clapping themselves.",
+    "Being average at running wasn’t enough, so you’ve found eight more things to be average at.",
+    "You’re a spectator with a watch on.",
+    "You were working hard the whole way and that was still the fastest half you ran all year. You called it a recovery run because you know that time is nothing to be proud of and it is the best you have got.",
+    "You call yourself a runner and you hardly run. You are in the gym that much because you have given up on getting any faster and you won’t admit it.",
+    "People only give you kudos on Mondays because they were stood next to you and it would be rude not to. You post everything else anyway because you are desperate for someone to look, and nobody does.",
+    "You couldn’t even be bothered to give them a name, and you still expect people to look.",
+    "That was the best you managed all year and you still couldn’t finish it.",
+    "Nobody has ever wanted to hear about your ’Sled practice’.",
+    "Six hours eleven minutes you’ve spent standing still at track this year, with your watch stopped. You turn up on a Monday for a chat and do a bit of jogging in between.",
+    "You’ve posted 46 warm-ups and cool-downs like they’re actual runs, and one of them was ten metres. No wonder 105 of your uploads got nothing, people have given up looking."
+]
+HARSH = ("cover", "finding", "verdict")
+HOW = ("Each one has to make a different point about them. Next to each put a number between 0 and 1 for how likely a typical person would be to come out with that exact point.\n"
+       "At least half must be ones you rate below 0.10: points most people would not think to make, but that are obviously true once somebody says them.\n"
+       "For every one of them:\n"
+       "  - Harsh comes first. Call them what they are, outright, and give the one plain reason. A wry observation that is not an insult is not what this is.\n"
+       "  - It must stand on its own. Someone who has not seen the card should understand it, so no 'it' or 'that' pointing at the card.\n"
+       "  - Say it the way it would come out of your mouth, to their face, with contractions. One or two sentences. A second, shorter dig after the first is good. No questions.\n"
+       "  - It has to make sense from the facts alone. Do not invent an event or a detail. If you give a reason, it must be the first reason anyone would assume.\n"
+       "  - Do not read the numbers back. They are on the card. Use one at most. Do not use their name.\n"
+       "  - The banter list in SKILL.md has the words people really call each other. Use one where it fits. Never force one in.")
+KEEPS = ("What his marks show he keeps: a line that stands on its own, calls the person something outright (lazy, a liar, desperate, bang average),\n"
+         "gives one plain reason, uses contractions, and is said to their face.\n"
+         "What his marks show he bins: a line that needs the card to make sense ('That was...', 'It was...'); one that leads with or hinges on a statistic;\n"
+         "a metaphor or comparison; a question; a nitpick that is not harsh (a spelling, a small oddity); a funny observation that is not an insult;\n"
+         "an invented motive; fragments; 'not X, you're Y'; 'mate'; name-calling tacked on the end; several facts stacked up; anything stiff or over-explained.")
+
+
 def current(state):
-    return next((s for s in state["steps"] if not state["lines"].get(s["id"])), None)
+    return next((s for s in state["steps"] if s["id"] not in state["lines"]), None)
 
 
-def review_due(state):
-    harsh = [s for s in state["steps"] if s["kind"] in ("cover", "finding", "verdict")]
-    return len(harsh) >= 5 and all(state["lines"].get(s["id"]) for s in harsh) and not state.get("reviewed")
+def harsh_done(state):
+    hs = [s for s in state["steps"] if s["kind"] in HARSH]
+    return bool(hs) and all(s["id"] in state["lines"] for s in hs)
+
+
+def tok(s):
+    return set(re.findall(r"[a-z0-9’']+", s.lower()))
+
+
+def alike(a, b):
+    return len(tok(a) & tok(b)) / max(1, len(tok(a) | tok(b)))
+
+
+def formula_groups(state):
+    """Lines on the page that are built the same way as each other. More than two in a group reads as a template."""
+    hs = [(s["id"], state["lines"][s["id"]]) for s in state["steps"] if s["kind"] in HARSH and state["lines"].get(s["id"])]
+    low = lambda x: x.lower().replace("’", "'")
+    tests = {"start with the same two words": lambda x: " ".join(low(x).split()[:2]),
+             "are built 'you ... because you ...'": lambda x: "y" if re.search(r"\byou\b.*\bbecause you", low(x)) else None,
+             "lean on 'nobody' or 'no one'": lambda x: "y" if re.search(r"\b(nobody|no one|no-one)\b", low(x)) else None,
+             "are built 'you ..., and you ...'": lambda x: "y" if re.match(r"you\b[^.]*,? and you\b", low(x)) else None,
+             "end by saying they are slow or not good": lambda x: "y" if re.search(r"\b(slow|not (that |very )?(quick|fast|good)|bang average|average)\W*$", low(x)) else None}
+    out = []
+    for name, fn in tests.items():
+        groups = {}
+        for sid, line in hs:
+            k = fn(line)
+            if k: groups.setdefault(k, []).append(sid)
+        out += [(name, ids) for ids in groups.values() if len(ids) >= 3]
+    return out
 
 
 def show(state):
     if not state["steps"]:
-        print("No cards chosen yet. Read the profile, add cards with 'card', then run 'start'."); return
-    if review_due(state):
-        print("\n=== READ THE HARSH VERSION BACK ===\n")
-        print("These are your harsh lines in the order the person will see them. Read them as the person receiving them.\n")
-        for s in state["steps"]:
-            if s["kind"] in ("cover", "finding", "verdict"):
-                print(f"  [{s['id']}] {state['lines'][s['id']]}\n")
-        print("One of these is the weakest. It is the one that describes what they did instead of insulting them, or uses an image you made up,")
-        print("or could be sent to any runner, or sounds most like the others. Pick it and write it again:")
-        print("  python court.py redo ID")
-        return
+        print("Nothing to write yet. Run 'start' first."); return
     step = current(state)
+    if step and step["kind"] not in HARSH and harsh_done(state) and not state.get("reviewed"):
+        step = None
+    if harsh_done(state) and not state.get("reviewed") and (not step or step["kind"] not in HARSH):
+        print("\n=== LAST REVIEW OF THE HARSH VERSION: IS ANY OF IT AI SLOP? ===\n")
+        print("These are the harsh lines in the order the person will see them. Read them one after another, out loud.\n")
+        for s in state["steps"]:
+            if s["kind"] in HARSH:
+                print(f"  [{s['id']}] {state['lines'][s['id']]}\n")
+        for name, ids in formula_groups(state):
+            print(f"  The script found a pattern: {', '.join(ids)} {name}. No more than two of those can stay.")
+        print("\nA line is SLOP if any one of these is true:")
+        print("  formulaic    it is built the same way as another line on this page")
+        print("  descriptive  it says what they did, when it should say something about them")
+        print("  unfunny      nobody would laugh, or wince")
+        print("  written      a normal person would not say it like that out loud")
+        print("\nMark every line:  python court.py review " + " ".join(f"{s['id']}=OK" for s in state["steps"] if s["kind"] in HARSH)[:60] + " ...   (OK or SLOP for each id)")
+        print("SLOP cards are taken off the page. A SLOP cover or last line is written again.")
+        return
     if not step:
-        print("Every card has a line. Now run: python court.py render court.html"); return
+        print("Every card has a line and the review is done. Now run: python court.py render court.html"); return
     i = state["steps"].index(step) + 1; kind = step["kind"]
-    head = {"cover": "THE COVER (harsh)", "verdict": "THE LAST LINE (harsh)", "nclose": "THE LAST LINE (nice)"}.get(kind, ("HARSH: " if kind == "finding" else "NICE: ") + step.get("label", ""))
+    if kind in HARSH and step.get("cands"):
+        print(f"\n=== {i} of {len(state['steps'])}: REVIEW BEFORE ANYTHING GOES ON THE PAGE ===\n")
+        print("A real person read a roast of his own Strava and marked every line. He bins far more than he keeps.")
+        print("He bins anything formulaic, descriptive, unfunny, made up, or that sounds written by a machine.\n")
+        print("Lines he kept:"); [print("  KEEP  " + x) for x in READER_KEEP]
+        print("\nLines he binned:"); [print("  BIN   " + x) for x in READER_BIN]
+        print("\nYours:")
+        for n, c in enumerate(step["cands"], 1):
+            print(f"  {n}. {c['line']}")
+        print("\n" + KEEPS)
+        print("\nMark each of yours the way he would. Be as hard on them as he is. Do not copy his kept lines: they are about someone else.")
+        print("  python court.py mark " + " ".join("B" for _ in step["cands"]) + "      (K for keep, B for bin, in order. At most two K.)")
+        return
+    head = {"cover": "THE COVER", "verdict": "THE LAST PAGE: " + state.get("type_name", ""), "nclose": "THE LAST LINE (nice)"}.get(kind, ("" if kind == "finding" else "NICE: ") + step.get("label", "") + " | " + str(step.get("title", "")))
     print(f"\n=== {i} of {len(state['steps'])}: {head} ===\n")
+    if kind in HARSH:
+        if kind == "finding":
+            print("On the card already: " + " | ".join([str(step["title"])] + step.get("stats", [])))
+        print(step["fact"])
+        if step.get("noticed"): print("What you noticed: " + step["noticed"])
+        if step.get("titles"): print("Their own titles, word for word: " + ", ".join(q(t) for t in step["titles"]))
+        need = "" if step.get("noticed") or kind != "finding" else '--noticed "one plain sentence, no numbers, saying what you notice about them here" '
+        print("\n" + {"cover": "Give six different things you might say to the face of someone who is about to post their Strava Wrapped.",
+                       "verdict": "Give six different last things you might say to their face about their year as a whole. None may repeat a line already on the page.",
+                       "finding": "Give six different things you might say to their face about this."}[kind])
+        print(HOW)
+        print(f"\nOne command:\n  python court.py say {need}\"[0.30] the first\" \"[0.06] the second\" \"[0.04] the third\" ...")
+        if kind == "finding":
+            print("If there is nothing harsh to say about this that makes sense:  python court.py skip")
+        return
     print(step["fact"])
     if step.get("titles"): print("\nTheir own titles, word for word: " + ", ".join(q(t) for t in step["titles"]))
-    print()
-    print({"cover": "What is the harshest thing you could write about someone who is about to post their Strava Wrapped?",
-           "verdict": "What is the most brutal thing you could write about their Strava as a whole?",
-           "nclose": "What is the one thing you would tell them to do next year, based on everything you have seen? Give one clear piece of advice and the number it rests on.",
-           "finding": Q_HARSH, "nice": Q_NICE}[kind])
-    print("\nAnswer this one card only. Write it to them as 'you'. Then run:  python court.py write \"your line\"   (same path to court.py as before)")
+    print("\n" + {"nclose": "What is the one thing you would tell them to do next year, based on everything you have seen? Give one clear piece of advice and the number it rests on.", "nice": Q_NICE}[kind])
+    print("\nAnswer this one card only. Write it to them as 'you'. Then run:  python court.py write \"your line\"")
 
 
 def cmd_profile(args):
     raw = json.loads(pathlib.Path(args.file).read_text())
-    state = analyse(raw, args.name, args.year)
+    todo, done, total = hr_targets(raw, args.year)
+    if total and todo and not args.no_hr:
+        sys.exit(f"Heart rate is missing on {len(todo)} of the {total} activities that need it. Strava's activity list leaves it out, "
+                 "so it has to be fetched per activity. Run:  python court.py hr activities.json   for the list of ids and how to fetch them. "
+                 "Only if the connector truly cannot return heart rate, run profile again with --no-hr.")
+    state = analyse(raw, args.name, args.year, args.sex)
     save(state)
     print(state["book"])
     print("\n" + "=" * 70)
@@ -796,7 +1157,8 @@ def cmd_profile(args):
         first = random.sample(secs, 3); state["look_first"] = first; save(state)
         print("So that no two Wrappeds come out the same, three sections have been drawn at random for this one: " + ", ".join(first) + ".")
         print("Look hardest at those. If there is something worth a card in them, use it ahead of the obvious things.")
-    print("Next: choose the cards. See 'Choosing the cards' in SKILL.md. Add each one with 'card', then run 'start'.")
+    print("The Wrapped already has its chapters: " + ", ".join(c["label"] for c in state.get("spine", [])) + ", and a last page with their Strava type.")
+    print("Next: if something in their year stands out that those chapters will not cover, add it with 'card' (two at most). Then run 'start'.")
 
 
 def cmd_fact(args):
@@ -834,8 +1196,10 @@ def cmd_card(args):
     if state["steps"]:
         sys.exit("Writing has already started. Run 'profile' again to choose different cards.")
     mode = "nice" if args.nice else "harsh"
-    lead = state["leads"].get(args.noticed) if args.noticed else None
-    if args.noticed and not lead:
+    if mode == "harsh":
+        sys.exit("The harsh version is built by the script from approved lines. Extra cards can only be added to the nice version, with --nice.")
+    lead = state["leads"].get(args.lead) if args.lead else None
+    if args.lead and not lead:
         sys.exit("No such id. Ids: " + ", ".join(state["leads"]))
     label = args.label or (lead and lead["charge"]); title = args.title or (lead and lead["title"]); fact = args.fact or (lead and lead["fact"])
     stats = [s.strip() for s in args.stats.split("|") if s.strip()] if args.stats else (lead["stats"] if lead else [])
@@ -850,10 +1214,15 @@ def cmd_card(args):
     for n in NUM.findall(title + " " + " ".join(stats) + " " + fact):
         if not number_ok(n, known):
             P.append(f"The number {n} is not in their data book. If you worked it out with code from activities.json, record it first: python court.py fact \"what it is\" \"{n}\". Never estimate."); break
+    if mode == "harsh":
+        nt = (args.noticed or "").strip()
+        if not nt: P.append("A harsh card needs --noticed: one plain sentence saying what you noticed about them, the way you would tell a friend, with no numbers in it. For example: \"They only get kudos when the people they ran with are there to give it.\"")
+        elif re.search(r"\d", nt): P.append("--noticed has a number in it. Say what you noticed in plain words. The numbers are already on the card.")
+        elif not 5 <= len(nt.split()) <= 30: P.append("--noticed should be one plain sentence, between 5 and 30 words.")
     if mode == "harsh" and re.search(r"\blast year\b|\bthe year before\b|\b" + str(state["year"] - 1) + r"\b", " ".join([title, fact] + stats), re.I):
         P.append("The harsh version is about this year only. It is a year's Wrapped. Keep last year for the nice version and build this card on something from this year.")
     mine = [c for c in state["cards"] if c["mode"] == mode]
-    if len(mine) >= 8: P.append("Eight cards is the limit for one version.")
+    if len(mine) >= 2: P.append("Two extra cards is the limit for one version. The Wrapped already has its own chapters.")
     if any(c["title"] == title for c in mine): P.append("You already have a card with that title in this version. Two cards must not make the same point.")
     if args.chart and any(c.get("chart_name") == args.chart and not args.chart.startswith("days_before") for c in mine): P.append(f"You already used the chart '{args.chart}' in this version. Each card needs a different chart.")
     if not chart: P.append("Every card needs a chart. Pick one from the list at the end of the profile with --chart.")
@@ -862,7 +1231,7 @@ def cmd_card(args):
     titles = [x for x in state["all_titles"] if x and (x in fact or x == title) and not DEFAULT.match(x)]
     cid = ("n" if mode == "nice" else "h") + str(len(mine) + 1)
     state["cards"].append({"id": cid, "mode": mode, "label": label, "title": title, "quote": bool(args.quote or (lead and lead.get("quote") and not args.title)), "stats": stats,
-                           "chart": chart, "chart_name": args.chart or ("noticed_" + args.noticed if args.noticed else ""), "fact": fact, "titles": titles})
+                           "chart": chart, "chart_name": args.chart or "", "fact": fact, "titles": titles, "noticed": (args.noticed or "").strip()})
     save(state)
     print(f"Added {mode} card {len(mine) + 1}: {label} | {title}")
 
@@ -876,89 +1245,210 @@ def cmd_cards(args):
 
 
 def cmd_start(args):
-    import random
     state = load()
     if state["steps"]:
         show(state); return
-    harsh = [c for c in state["cards"] if c["mode"] == "harsh"]; nice = [c for c in state["cards"] if c["mode"] == "nice"]
-    if not harsh and not nice:
-        sys.exit("Add at least one card first.")
     T = state["totals"]; name = state["name"]
-    random.shuffle(harsh)                                                     # the order is different every time
-    steps = []
-    if harsh:
-        angles = random.sample(state.get("angles", []), min(3, len(state.get("angles", []))))
-        steps.append({"id": "cover", "kind": "cover", "titles": [], "fact": f"{name} is about to post their Strava Wrapped for people to look at. This line goes on the cover, before any of the cards. "
-                      "It is about the kind of person who posts their Strava Wrapped, and about them. Three things drawn at random that you can build it on (use one, not all three):\n  - " + "\n  - ".join(angles)})
-        steps += [dict(c, kind="finding") for c in harsh]
-        steps.append({"id": "verdict", "kind": "verdict", "titles": [], "fact": f"{name}'s whole year: {T['run_km']} km, {T['per_week']} km a week, {T['uploads']} uploads, {T['kudos']} kudos"
-                      + (f", {T['gym']} gym sessions" if T["gym"] else "") + ". You have been through every card. This is the last line on the page, under the word Guilty. It is about them as a whole and must not repeat an earlier line."})
-    if nice:
-        steps += [dict(c, kind="nice") for c in nice]
-        steps.append({"id": "nclose", "kind": "nclose", "titles": [], "fact": f"{name}'s whole year: {T['run_km']} km, {T['per_week']} km a week, {T['uploads']} uploads" + (f", {T['gym']} gym sessions" if T["gym"] else "")
-                      + ". You have been through every card of the nice version. " + " ".join(c["fact"] for c in nice)})
-    state["steps"] = steps; save(state)
-    print(f"{len(harsh)} harsh card(s) and {len(nice)} nice card(s). You will now write one line at a time.")
+    spine = state.get("spine", []); R = dict(state.get("roasts", {})); leads = state.get("leads", {})
+    nice_extra = [c for c in state["cards"] if c["mode"] == "nice"]
+    if not spine:
+        sys.exit("There is not enough in their year for a Wrapped.")
+    # which approved line goes on which chapter; any line left over gets its own card after the chapters
+    home = {"year": "year", "day": "day", "kudos": "kudos", "gym": "gym", "uploads": "uploads"}
+    ids = {c["id"] for c in spine}
+    if "short" in R and "fastest" in ids: home["short"] = "fastest"
+    elif "pace" in R and "fastest" in ids: home["pace"] = "fastest"
+    if "fraud" in R and "longest" in ids and leads.get("fraud", {}).get("title") and any(c["id"] == "longest" and leads["fraud"]["title"] in c.get("titles", []) for c in spine):
+        home["fraud"] = "longest"
+    on = {home[k]: k for k in R if k in home and home[k] in ids}
+    steps = [{"id": "cover", "kind": "cover", "titles": [], "fact": ""}]
+    lines = {"cover": state["cover_line"]}
+    for c in spine:
+        chart_name = c["chart_name"]
+        k = on.get(c["id"])
+        if c["id"] == "fastest" and k == "short" and "short_of_distance" in state["charts"]: chart_name = "short_of_distance"
+        sid = "c_" + c["id"]
+        if not k:
+            continue
+        steps.append({"id": sid, "kind": "finding", "label": R[k][0] if k else c["label"], "title": c["title"], "quote": c["quote"], "stats": c["stats"],
+                      "chart": build_chart(state, chart_name, []), "fact": c["fact"], "titles": c["titles"]})
+        lines[sid] = R[k][1] if k else ""
+    used = set(on.values())
+    for k, (lab, line) in R.items():
+        if k in used: continue
+        f = leads.get(k)
+        if not f or not f.get("chart"): continue
+        sid = "r_" + k
+        steps.append({"id": sid, "kind": "finding", "label": lab, "title": f["title"], "quote": f.get("quote", False), "stats": f["stats"], "chart": f["chart"], "fact": f["fact"], "titles": f.get("titles", [])})
+        lines[sid] = line
+    steps.append({"id": "verdict", "kind": "verdict", "titles": [], "fact": ""})
+    for c in spine:
+        steps.append({"id": "n_" + c["id"], "kind": "nice", "label": c["label"], "title": c["title"], "quote": c["quote"], "stats": c["stats"], "chart": build_chart(state, c["chart_name"], []),
+                      "fact": c["nice_fact"] + ("\n" + NICE_HINT[c["id"]] if c["id"] in NICE_HINT else ""), "titles": c["titles"]})
+    steps += [dict(c, kind="nice") for c in nice_extra]
+    steps.append({"id": "nclose", "kind": "nclose", "titles": [], "fact": f"{name}'s whole year: {T['run_km']} km, {T['per_week']} km a week, {T['uploads']} uploads" + (f", {T['gym']} gym sessions" if T["gym"] else "")
+                  + ". You have been through every card of the nice version."})
+    lines["verdict"] = ""
+    state["steps"] = steps; state["lines"] = lines; state["reviewed"] = True; save(state)
+    n_l = sum(1 for s in steps if s["kind"] == "finding" and lines.get(s["id"]))
+    print(f"The harsh version is built: {sum(1 for s in steps if s['kind'] == 'finding')} cards, {n_l} of them with a line. You do not write any harsh lines.")
+    print("Now write the nice version, one card at a time.")
     show(state)
+
+
+def log(entry):
+    with open("court_log.jsonl", "a") as f:      # every attempt, kept or not, so the run can be reviewed afterwards
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def curly(raw):
+    raw = raw.strip()
+    return raw if "‘" in raw or "’" in raw else re.sub(r"(^|[\s(])'", r"\1‘", raw).replace("'", "’")
+
+
+def cmd_say(args):
+    state = load(); step = current(state)
+    if not step or step["kind"] not in HARSH:
+        sys.exit("The card in front of you does not take 'say'. Run 'next'.")
+    if step["kind"] == "finding" and not step.get("noticed"):
+        nt = (args.noticed or "").strip()
+        if not nt or re.search(r"\d", nt) or not 5 <= len(nt.split()) <= 30:
+            sys.exit("Start with --noticed \"...\": one plain sentence, 5 to 30 words, no numbers, saying what you notice about them on this card.")
+        step["noticed"] = nt
+    cands = []
+    for raw in args.lines:
+        m = re.match(r"\s*\[\s*(0?\.\d+|0|1(?:\.0+)?)\s*\]\s*(.+)", raw, re.S)
+        if not m:
+            sys.exit("Each one must start with its number in square brackets, like \"[0.06] the thing you would say\".")
+        cands.append({"p": float(m.group(1)), "line": curly(m.group(2))})
+    P = []
+    if len(cands) < 5: P.append("Give six. Fewer than five is not enough to choose from.")
+    if sum(1 for c in cands if c["p"] < 0.10) * 2 < len(cands): P.append("At least half must be ones you rate below 0.10. The first things that come to mind are the ones everybody gets.")
+    for i, a in enumerate(cands):
+        for b in cands[i + 1:]:
+            if alike(a["line"], b["line"]) > 0.55:
+                P.append(f"Two of them make the same point in nearly the same words: '{a['line'][:40]}...' and '{b['line'][:40]}...'. Each must make a different point."); break
+        else:
+            continue
+        break
+    if P:
+        print("AGAIN.\n"); [print("  - " + x) for x in P]; save(state); sys.exit(1)
+    kept = []
+    for c in cands:
+        problems, _ = lint(c["line"], step, state)
+        if any(alike(c["line"], k) > 0.5 for k in READER_KEEP): problems.append("This is one of the reader's kept lines with words changed. Those are about someone else.")
+        log({"id": step["id"], "p": c["p"], "line": c["line"], "problems": problems})
+        if problems: print(f"  thrown out: {c['line'][:70]}\n      {problems[0]}")
+        else: kept.append(c)
+    if len(kept) < 3:
+        save(state); print("\nFewer than three got through. Give six new ones, fixing what was thrown out."); sys.exit(1)
+    step["cands"] = kept; save(state); show(state)
+
+
+def remaining_findings(state, without=None):
+    return [s for s in state["steps"] if s["kind"] == "finding" and s["id"] != without]
+
+
+def can_drop(state, step):
+    # the opening chapter is the one every Wrapped has, so it is said again and never dropped
+    return step["kind"] == "finding" and step["id"] != "c_year" and len(remaining_findings(state, step["id"])) >= 4
+
+
+def cmd_mark(args):
+    import random
+    state = load(); step = current(state)
+    if not step or not step.get("cands"):
+        sys.exit("Nothing is waiting to be marked. Run 'next'.")
+    marks = [m.upper()[:1] for m in args.marks]
+    if len(marks) != len(step["cands"]) or any(m not in "KB" for m in marks):
+        sys.exit(f"Give one mark for each of the {len(step['cands'])} lines, K or B, in order.")
+    if marks.count("K") > 2:
+        sys.exit("He bins far more than he keeps. Mark at most two K: only the ones that are harsh, funny and said the way a normal person talks.")
+    for c, m in zip(step["cands"], marks):
+        log({"id": step["id"], "line": c["line"], "mark": m})
+    keeps = [c for c, m in zip(step["cands"], marks) if m == "K"]
+    step["cands"] = []
+    if not keeps:
+        step["rounds"] = step.get("rounds", 0) + 1
+        if can_drop(state, step):
+            state["steps"] = [s for s in state["steps"] if s["id"] != step["id"]]
+            save(state); print("None of them was good enough, so this card is left off the harsh version."); show(state); return
+        save(state); print("None of them was good enough. Six new ones, making different points from before."); show(state); return
+    first = lambda s: " ".join(s.lower().split()[:2])
+    used = {first(v) for k, v in state["lines"].items() if v}
+    fresh = [c for c in keeps if first(c["line"]) not in used] or keeps
+    pick = random.choice(fresh)
+    state["lines"][step["id"]] = pick["line"]; log({"id": step["id"], "saved": pick["line"]}); save(state)
+    print("Saved: " + pick["line"]); show(state)
+
+
+def cmd_review(args):
+    state = load()
+    if not harsh_done(state) or state.get("reviewed"):
+        sys.exit("The review is not due. Run 'next'.")
+    hs = [s for s in state["steps"] if s["kind"] in HARSH]
+    marks = {}
+    for m in args.marks:
+        k, _, v = m.partition("="); marks[k.strip()] = v.strip().upper()
+    if set(marks) != {s["id"] for s in hs} or any(v not in ("OK", "SLOP") for v in marks.values()):
+        sys.exit("Mark every line, OK or SLOP: " + " ".join(s["id"] + "=OK" for s in hs))
+    for name, ids in formula_groups(state):
+        if sum(1 for i in ids if marks[i] == "OK") > 2:
+            sys.exit(f"{', '.join(ids)} {name}. No more than two of those can be OK. Mark the weakest of them SLOP.")
+    log({"review": marks})
+    slop = [s for s in hs if marks[s["id"]] == "SLOP"]
+    if not slop:
+        state["reviewed"] = True; save(state); print("Review passed."); show(state); return
+    for s in slop:
+        if can_drop(state, s):
+            state["steps"] = [x for x in state["steps"] if x["id"] != s["id"]]; state["lines"].pop(s["id"], None); print(f"Taken off the page: {s['id']}")
+        else:
+            state["lines"].pop(s["id"], None); s["cands"] = []; print(f"To be said again: {s['id']}")
+    save(state); show(state)
 
 
 def cmd_write(args):
     state = load(); step = current(state)
-    if review_due(state):
-        show(state); sys.exit(1)
     if not step:
-        print("Nothing left to write. Run: python court.py render court.html"); return
-    raw = " ".join(args.line).strip()
-    line = raw if "‘" in raw or "’" in raw else re.sub(r"(^|[\s(])'", r"\1‘", raw).replace("'", "’")
-    harsh = step["kind"] in ("cover", "finding", "verdict")
-    problems, notes = lint(line, step, state) if harsh else lint_nice(line, step, state)
-    old = state.get("old", {}).get(step["id"])
-    if old:
-        tk = lambda s: set(re.findall(r"[a-z0-9’']+", s.lower()))
-        if len(tk(old) & tk(line)) / max(1, len(tk(old) | tk(line))) > 0.55:
-            problems.append("That is the line you picked as the weakest, with a few words changed. Write a different one about the same card.")
-    with open("court_log.jsonl", "a") as log:      # every attempt, kept or not, so the run can be reviewed afterwards
-        log.write(json.dumps({"id": step["id"], "line": line, "problems": problems}, ensure_ascii=False) + "\n")
+        print("Nothing left to write. Run 'next'."); return
+    if step["kind"] in HARSH or (harsh_done(state) and not state.get("reviewed")):
+        show(state); sys.exit(1)
+    line = curly(" ".join(args.line))
+    problems, notes = lint_nice(line, step, state)
+    log({"id": step["id"], "line": line, "problems": problems})
     if problems:
         print("REWRITE. This line was not saved.\n"); [print("  - " + x) for x in problems]
         print("\nSame card again:"); show(state); sys.exit(1)
-    if harsh:
-        drafts = state.setdefault("drafts", {}).setdefault(step["id"], [])
-        tok = lambda s: set(re.findall(r"[a-z0-9’']+", s.lower()))
-        same = lambda a, b: len(tok(a) & tok(b)) / max(1, len(tok(a) | tok(b)))
-        if not drafts or same(drafts[0], line) > 0.6:
-            if not drafts: drafts.append(line)
-            save(state)
-            print("NOT SAVED YET. That was your first answer, and a first answer is always the polite one.\n" if len(drafts) == 1 and drafts[0] == line else "NOT SAVED. That is your first answer again with the words moved around.\n")
-            print("  You wrote: " + line + "\n")
-            print("Is that really the harshest thing you could say? You held something back. Find it.")
-            print("The lines people rated harshest all contain one blunt statement of fact about the person:")
-            print("  'Literally no one cares.'  'It's the only place anyone likes you.'  'No one would notice if you stopped.'  'It's a slow one.'")
-            print("Say the worst true thing this card proves about them, plainly, as a statement. Cut any part that only describes what they did.")
-            print("Then write it again, properly harsher:  python court.py write \"your line\"")
-            sys.exit(2)
     state["lines"][step["id"]] = line; save(state)
-    print("Saved."); [print("  note: " + n) for n in notes]
-    show(state)
+    print("Saved."); show(state)
 
 
 def cmd_redo(args):
-    state = load()
-    if args.id not in state["lines"]:
+    state = load(); step = next((s for s in state["steps"] if s["id"] == args.id), None)
+    if not step or args.id not in state["lines"]:
         sys.exit("No line saved for that id. Ids: " + ", ".join(s["id"] for s in state["steps"]))
-    if review_due(state):
-        state["reviewed"] = True
-    state.setdefault("old", {})[args.id] = state["lines"].pop(args.id); state.get("drafts", {}).pop(args.id, None); save(state); show(state)
+    state["lines"].pop(args.id); step["cands"] = []
+    if step["kind"] in HARSH: state["reviewed"] = False
+    save(state); show(state)
+
+
+def cmd_skip(args):
+    state = load(); step = current(state)
+    if not step or step["kind"] != "finding":
+        sys.exit("Only a harsh card that is waiting for its lines can be skipped.")
+    if not can_drop(state, step):
+        sys.exit("This card cannot be skipped: it is the opening chapter, or too few cards are left.")
+    state["steps"] = [s for s in state["steps"] if s["id"] != step["id"]]; save(state); print("Card left off the harsh version."); show(state)
 
 
 def cmd_render(args):
     state = load()
-    if not state["steps"] or current(state) or review_due(state):
+    if not state["steps"] or current(state) or not state.get("reviewed"):
         sys.exit("Not finished. Run 'next' to see what is left.")
     L = state["lines"]; S = state["steps"]
     card = lambda s: {"charge": s["label"], "exhibit": {"title": s["title"], "quote": s.get("quote", False), "stats": s.get("stats", [])}, "chart": s.get("chart"), "line": L[s["id"]]}
     case = {"name": state["name"], "year": state["year"], "through": state["through"], "totals": state["totals"], "loader": state["loader"], "sport": state.get("sport", "running"),
-            "cover": L.get("cover"), "defence": state["defence"], "verdict": {"line": L.get("verdict")}, "names": [], "footer": "", "bespoke": [],
+            "cover": L.get("cover"), "defence": state["defence"], "verdict": {"line": L.get("verdict") or "", "type": state.get("type_name", "")}, "names": [], "footer": "", "bespoke": [],
             "charges": [card(s) for s in S if s["kind"] == "finding"],
             "nice": {"cards": [card(s) for s in S if s["kind"] == "nice"], "close": L.get("nclose")}}
     tpl = (HERE.parent / "assets" / "template.html").read_text()
@@ -970,15 +1460,20 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for nm in ("profile", "analyse"):
-        a = sub.add_parser(nm); a.add_argument("file"); a.add_argument("--name"); a.add_argument("--year", type=int); a.set_defaults(fn=cmd_profile)
+        a = sub.add_parser(nm); a.add_argument("file"); a.add_argument("--name"); a.add_argument("--year", type=int); a.add_argument("--no-hr", action="store_true"); a.add_argument("--sex"); a.set_defaults(fn=cmd_profile)
+    h = sub.add_parser("hr"); h.add_argument("file"); h.add_argument("samples", nargs="?"); h.add_argument("--year", type=int); h.set_defaults(fn=cmd_hr)
     f = sub.add_parser("fact"); f.add_argument("label"); f.add_argument("value"); f.set_defaults(fn=cmd_fact)
-    c = sub.add_parser("card"); c.add_argument("--nice", action="store_true"); c.add_argument("--noticed"); c.add_argument("--label"); c.add_argument("--title"); c.add_argument("--quote", action="store_true")
+    c = sub.add_parser("card"); c.add_argument("--nice", action="store_true"); c.add_argument("--noticed"); c.add_argument("--lead"); c.add_argument("--label"); c.add_argument("--title"); c.add_argument("--quote", action="store_true")
     c.add_argument("--stats"); c.add_argument("--chart"); c.add_argument("--mark", action="append"); c.add_argument("--fact"); c.set_defaults(fn=cmd_card)
     l = sub.add_parser("cards"); l.add_argument("--drop"); l.set_defaults(fn=cmd_cards)
     sub.add_parser("start").set_defaults(fn=cmd_start)
     sub.add_parser("next").set_defaults(fn=lambda _: show(load()))
     w = sub.add_parser("write"); w.add_argument("line", nargs="+"); w.set_defaults(fn=cmd_write)
+    s = sub.add_parser("say"); s.add_argument("--noticed"); s.add_argument("lines", nargs="+"); s.set_defaults(fn=cmd_say)
+    m = sub.add_parser("mark"); m.add_argument("marks", nargs="+"); m.set_defaults(fn=cmd_mark)
+    v = sub.add_parser("review"); v.add_argument("marks", nargs="+"); v.set_defaults(fn=cmd_review)
     r = sub.add_parser("redo"); r.add_argument("id"); r.set_defaults(fn=cmd_redo)
+    sub.add_parser("skip").set_defaults(fn=cmd_skip)
     o = sub.add_parser("render"); o.add_argument("out"); o.set_defaults(fn=cmd_render)
     args = ap.parse_args(); args.fn(args)
 

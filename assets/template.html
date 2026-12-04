@@ -81,9 +81,9 @@ const btn = (label, cls, fn) => { const b = el("button", cls, label); b.type = "
 
 // Up to nine cards.
 const fixed = (C.charges || []).slice(), own = (C.bespoke || []).slice(0, 3), counts = [];
-while (counts.length < 9 && (fixed.length || own.length)) {
+while (counts.length < 12 && (fixed.length || own.length)) {
   if (fixed.length) counts.push(fixed.shift());
-  if (counts.length < 9 && own.length) counts.push(own.shift());
+  if (counts.length < 12 && own.length) counts.push(own.shift());
 }
 const who = C.name || "You", year = C.year || "";
 const nice = (C.nice && C.nice.cards) || [];
@@ -194,7 +194,7 @@ function show(i) {
     if (x.title) mid.append(hero(x.title, !!x.quote));
     if ((x.stats || []).length) mid.append(pills(x.stats));
     if (c.chart) mid.append(chart(c.chart));
-    mid.append(el("p", "line", c.line));
+    if (c.line) mid.append(el("p", "line", c.line));
     next("Next");
   }
 
@@ -239,7 +239,7 @@ function show(i) {
     const meta = [x.date].concat(x.stats || []);
     if (meta.filter(Boolean).length) mid.append(pills(meta));
     if (c.chart) mid.append(chart(c.chart));
-    mid.append(el("p", "line", c.line));
+    if (c.line) mid.append(el("p", "line", c.line));
     const plead = text => {
       mid.append(el("div", "reply", text));
       foot.replaceChildren(btn(last ? "Hear the defence" : "Next charge", "", () => show(step + 1)));
@@ -258,8 +258,9 @@ function show(i) {
 
   if (page === "verdict") {
     const v = C.verdict || {};
-    top.append(el("span", "chip", "Verdict"));
-    mid.append(hero("Guilty.", false, 130), el("p", "sub", counts.length === 1 ? "On the one count." : "On all " + counts.length + " counts."));
+    top.append(el("span", "chip", v.type ? "Your Strava type" : "Verdict"));
+    if (v.type) mid.append(hero(v.type, false, 84)); else mid.append(hero("Guilty.", false, 130));
+    mid.append(el("p", "sub", "Guilty on " + (counts.length === 1 ? "the one count." : "all " + counts.length + " counts.")));
     if (v.line) mid.append(el("p", "line", v.line));
     next("See your card");
   }
@@ -271,6 +272,7 @@ function show(i) {
     p.append(el("h2", "", who + "’s " + year));
     counts.forEach(c => { const li = el("li"); li.append(el("b", "", c.charge), el("span", "", c.exhibit && c.exhibit.title ? (c.exhibit.quote ? "‘" + c.exhibit.title + "’" : c.exhibit.title) : "")); ol.append(li); });
     p.append(ol);
+    if (v.type) p.append(el("p", "sent", "Strava type: " + v.type));
     p.append(el("p", "sent", [t.uploads && t.uploads + " uploads", t.run_km && t.run_km + " km", t.hours && t.hours + " hours", counts.length + " counts, all guilty"].filter(Boolean).join(" · ")));
     mid.append(p);
     if (names.length) {
